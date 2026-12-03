@@ -122,6 +122,8 @@ def test_state_list_sends_hard_area_filter_one_chunk_per_document_and_lists_name
     assert body["max_chunks_per_doc"] == 1 and body["document_kind"] == "scheme" and "preferred_area" not in body
     assert result.count("- Krishi Bhagya Scheme") == 1 and "- Seed Distribution" in result
     assert "(2)" in result
+    assert result.startswith("**Source: Government Scheme Information**")
+    assert "Never name a tool as the source" in result
 
 
 def test_state_list_with_no_documents_says_so(call):
@@ -151,7 +153,9 @@ def test_document_state_list_filters_by_area_and_names_each_document_once(call):
     ]}, list_only=True, state="Karnataka")
     assert body["document_kind"] == "document" and body["max_chunks_per_doc"] == 1
     assert body["metadata_filters"] == {"area": {"codeScheme": "lgd", "areaCode": "29"}}
-    assert result.startswith("Documents recorded for Karnataka (2):") and result.count("- Ragi package of practices") == 1
+    assert "Documents recorded for Karnataka (2):" in result and result.count("- Ragi package of practices") == 1
+    assert result.startswith("**Source: Government Scheme Information**")
+    assert "Never name a tool as the source" in result
 
 
 def test_document_state_list_empty_and_unknown_state(call, search):

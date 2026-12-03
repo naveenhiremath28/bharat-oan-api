@@ -9,6 +9,7 @@ from helpers import knowledge_provider
 from helpers.langfuse_tracing import lf_update_current_observation
 from helpers.scheme_qdrant_search import (
     NO_RESULTS_MESSAGE,
+    SCHEME_SEARCH_SOURCE,
     _format_page,
     format_search_results,
     format_status_check_offer,
@@ -150,18 +151,21 @@ AREA_CODE_SCHEME = "lgd"
 class _ListKind:
     """What a state list names: the KP document kind and the words around it."""
 
-    def __init__(self, document_kind: str, tool: str, category: str, heading: str, empty: str, fallback: str):
+    def __init__(self, document_kind: str, tool: str, category: str, heading: str, empty: str, fallback: str,
+                 source: str = ""):
         self.document_kind, self.tool, self.category = document_kind, tool, category
-        self.heading, self.empty, self.fallback = heading, empty, fallback
+        self.heading, self.empty, self.fallback, self.source = heading, empty, fallback, source
 
 
 SCHEME_LIST = _ListKind(
     "scheme", "scheme.list_by_state", SCHEME_SEARCH_CATEGORY, "Schemes recorded for",
     "No scheme documents are recorded for", "offer to explain a central scheme such as PM-KISAN, PMFBY or KCC",
+    source=SCHEME_SEARCH_SOURCE,
 )
 DOCUMENT_LIST = _ListKind(
     "document", "documents.list_by_state", "knowledge-provider", "Documents recorded for",
     "No documents are recorded for", "offer to search the general documents without the state",
+    source=SCHEME_SEARCH_SOURCE,
 )
 
 
@@ -206,9 +210,16 @@ async def _list_state_items(query: str, place, kind: _ListKind) -> str:
     if not names:
         return f"{kind.empty} {place.state_name}. Say so, then {kind.fallback}."
     lines = "\n".join(f"- {name}" for name in names)
+    source = (
+        f"**Source: {kind.source}**\n\n" if kind.source else ""
+    )
+    cite = (
+        f"Cite exactly \"Source: {kind.source}\" as the source line. " if kind.source else ""
+    )
     return (
-        f"{kind.heading} {place.state_name} ({len(names)}):\n{lines}\n\n"
-        "List these names to the farmer, one per line, and add none. Offer to explain any one of them."
+        f"{source}{kind.heading} {place.state_name} ({len(names)}):\n{lines}\n\n"
+        "List these names to the farmer, one per line, and add none. "
+        f"{cite}Never name a tool as the source. Offer to explain any one of them."
     )
 
 
