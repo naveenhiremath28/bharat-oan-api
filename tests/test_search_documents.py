@@ -110,3 +110,25 @@ def test_scheme_search_without_or_with_unknown_state_sends_no_area(call):
     for state in (None, "", "Atlantis"):
         _, body = call("PM Kisan eligibility", {"hits": []}, tool="search_schemes", state=state)
         assert "preferred_area" not in body
+
+
+def test_state_list_sends_hard_area_filter_one_chunk_per_document_and_lists_names_once(call):
+    result, body = call("state agriculture schemes", {"hits": [
+        {"scheme_name": "Krishi Bhagya Scheme", "text": "a"},
+        {"scheme_name": "Krishi Bhagya Scheme", "text": "b"},
+        {"name": "Seed Distribution", "text": "c"},
+    ]}, tool="search_schemes", state="Karnataka", list_only=True)
+    assert body["metadata_filters"] == {"area": {"codeScheme": "lgd", "areaCode": "29"}}
+    assert body["max_chunks_per_doc"] == 1 and body["document_kind"] == "scheme" and "preferred_area" not in body
+    assert result.count("- Krishi Bhagya Scheme") == 1 and "- Seed Distribution" in result
+    assert "(2)" in result
+
+
+def test_state_list_with_no_documents_says_so(call):
+    result, _ = call("state agriculture schemes", {"hits": []}, tool="search_schemes", state="Karnataka", list_only=True)
+    assert "No scheme documents are recorded for Karnataka" in result
+
+
+def test_state_list_without_a_known_state_makes_no_request(search):
+    result = asyncio.run(search.search_schemes("state agriculture schemes", state="Atlantis", list_only=True))
+    assert "could not match" in result

@@ -101,6 +101,7 @@ async def search_documents(query: str, top_k: int = 10) -> str:
 @observe(name="tool:search_schemes", as_type="tool")
 async def search_schemes(
     query: str, top_k: int = 10, scheme_code: Optional[str] = None, state: Optional[str] = None,
+    list_only: bool = False,
 ) -> str:
     """Search national scheme guidelines, including eligibility, benefits and applications.
 
@@ -110,9 +111,14 @@ async def search_schemes(
         scheme_code: Optional exact code when the scheme catalog code is known.
         state: Optional Indian state the farmer named or lives in, e.g. "Karnataka". It only ranks that
             state's schemes higher; national schemes are still returned. Leave empty when no state is known.
+        list_only: Set true together with `state` when the farmer asks which schemes exist in that state
+            ("all schemes in Karnataka"). Returns the name of every scheme recorded for the state, one per
+            scheme, and nothing else. Do not use it for questions about one scheme.
     """
-    payload = {**_search_payload(query, top_k), "document_kind": "scheme"}
     place = resolve_place(state, allow_short=False) if state else None
+    if list_only:
+        return await _list_state_schemes(query, place)
+    payload = {**_search_payload(query, top_k), "document_kind": "scheme"}
     if place and place.state_code is not None:
         payload["preferred_area"] = {"codeScheme": "lgd", "areaCode": str(place.state_code)}
     scheme_code = (scheme_code or "").strip().lower()
@@ -122,6 +128,53 @@ async def search_schemes(
     if error:
         return error
     return _format_schemes(data, payload["query"], scheme_code)
+
+
+# Most scheme documents one state list can name, and how many passages KP may scan to find them.
+STATE_LIST_LIMIT = 50
+STATE_LIST_CANDIDATES = 200
+
+
+def _state_list_payload(query: str, state_code: int) -> dict:
+    """KP body for the schemes recorded for one state: one passage per document, area is a hard filter."""
+    return {
+        **_search_payload(query, STATE_LIST_LIMIT),
+        "document_kind": "scheme",
+        "candidate_cap": STATE_LIST_CANDIDATES,
+        "max_chunks_per_doc": 1,
+        "metadata_filters": {"area": {"codeScheme": "lgd", "areaCode": str(state_code)}},
+    }
+
+
+def _scheme_names(data: dict) -> List[str]:
+    names: Dict[str, None] = {}
+    for hit in data.get("hits") or []:
+        if not isinstance(hit, dict):
+            continue
+        name = str(hit.get("scheme_name") or hit.get("name_en") or hit.get("name") or "").strip()
+        if name:
+            names.setdefault(name, None)
+    return list(names)
+
+
+async def _list_state_schemes(query: str, place) -> str:
+    if place is None or place.state_code is None:
+        return "I could not match that to a state, so no state scheme list was made. Ask the farmer which state."
+    data, error = await _fetch_documents(_state_list_payload(query, place.state_code), "scheme.list_by_state", SCHEME_SEARCH_CATEGORY)
+    if error:
+        return error
+    names = _scheme_names(data)
+    lf_update_current_observation(metadata={"tool": "scheme.list_by_state", "state": place.state_name, "scheme_count": len(names)})
+    if not names:
+        return (
+            f"No scheme documents are recorded for {place.state_name}. Say so, then offer to explain a "
+            "central scheme such as PM-KISAN, PMFBY or KCC."
+        )
+    lines = "\n".join(f"- {name}" for name in names)
+    return (
+        f"Schemes recorded for {place.state_name} ({len(names)}):\n{lines}\n\n"
+        "List these scheme names to the farmer, one per line, and add none. Offer to explain any one of them."
+    )
 
 
 def _format_schemes(data: dict, query: str, scheme_code: str) -> str:
