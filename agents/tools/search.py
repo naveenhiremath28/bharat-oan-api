@@ -13,6 +13,7 @@ from helpers.scheme_qdrant_search import (
     format_search_results,
     format_status_check_offer,
 )
+from helpers.locations import resolve_place
 from helpers.utils import get_logger
 
 logger = get_logger(__name__)
@@ -98,15 +99,22 @@ async def search_documents(query: str, top_k: int = 10) -> str:
 
 
 @observe(name="tool:search_schemes", as_type="tool")
-async def search_schemes(query: str, top_k: int = 10, scheme_code: Optional[str] = None) -> str:
+async def search_schemes(
+    query: str, top_k: int = 10, scheme_code: Optional[str] = None, state: Optional[str] = None,
+) -> str:
     """Search national scheme guidelines, including eligibility, benefits and applications.
 
     Args:
         query: A short English search question containing the scheme name or acronym.
         top_k: Maximum passage count, from 1 to 50.
         scheme_code: Optional exact code when the scheme catalog code is known.
+        state: Optional Indian state the farmer named or lives in, e.g. "Karnataka". It only ranks that
+            state's schemes higher; national schemes are still returned. Leave empty when no state is known.
     """
     payload = {**_search_payload(query, top_k), "document_kind": "scheme"}
+    place = resolve_place(state, allow_short=False) if state else None
+    if place and place.state_code is not None:
+        payload["preferred_area"] = {"codeScheme": "lgd", "areaCode": str(place.state_code)}
     scheme_code = (scheme_code or "").strip().lower()
     if scheme_code:
         payload["document_code"] = scheme_code

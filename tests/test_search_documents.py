@@ -96,3 +96,17 @@ def test_active_scheme_and_advisory_workflows_advertise_only_current_tools(langu
     for skill in ("schemes.information", "crop.advice"):
         prompt = catalog.render_skill(skill, language, {})
         assert not any(name in prompt for name in ("search_pests_diseases", "search_video"))
+
+
+def test_scheme_search_with_state_sends_preferred_area(call):
+    _, body = call("farm pond subsidy", {"hits": []}, tool="search_schemes", state="Karnataka")
+    assert body == {
+        "query": "farm pond subsidy", "document_kind": "scheme", "top_k": 10,
+        "preferred_area": {"codeScheme": "lgd", "areaCode": "29"},
+    }
+
+
+def test_scheme_search_without_or_with_unknown_state_sends_no_area(call):
+    for state in (None, "", "Atlantis"):
+        _, body = call("PM Kisan eligibility", {"hits": []}, tool="search_schemes", state=state)
+        assert "preferred_area" not in body
