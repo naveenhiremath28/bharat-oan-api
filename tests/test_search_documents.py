@@ -132,3 +132,29 @@ def test_state_list_with_no_documents_says_so(call):
 def test_state_list_without_a_known_state_makes_no_request(search):
     result = asyncio.run(search.search_schemes("state agriculture schemes", state="Atlantis", list_only=True))
     assert "could not match" in result
+
+
+def test_document_search_with_state_sends_preferred_area_and_no_kind(call):
+    _, body = call("seed treatment guide", {"hits": []}, state="Karnataka")
+    assert body == {"query": "seed treatment guide", "top_k": 10, "preferred_area": {"codeScheme": "lgd", "areaCode": "29"}}
+
+
+def test_document_search_without_state_is_unchanged(call):
+    _, body = call("seed treatment guide", {"hits": []}, state=None)
+    assert body == {"query": "seed treatment guide", "top_k": 10}
+
+
+def test_document_state_list_filters_by_area_and_names_each_document_once(call):
+    result, body = call("state documents", {"hits": [
+        {"name": "Ragi package of practices", "text": "a"}, {"name": "Ragi package of practices", "text": "b"},
+        {"name": "Coffee handbook", "text": "c"},
+    ]}, list_only=True, state="Karnataka")
+    assert body["document_kind"] == "document" and body["max_chunks_per_doc"] == 1
+    assert body["metadata_filters"] == {"area": {"codeScheme": "lgd", "areaCode": "29"}}
+    assert result.startswith("Documents recorded for Karnataka (2):") and result.count("- Ragi package of practices") == 1
+
+
+def test_document_state_list_empty_and_unknown_state(call, search):
+    result, _ = call("state documents", {"hits": []}, list_only=True, state="Karnataka")
+    assert "No documents are recorded for Karnataka" in result
+    assert "could not match" in asyncio.run(search.search_documents("x", state="Atlantis", list_only=True))

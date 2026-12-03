@@ -79,14 +79,25 @@ def _search_payload(query: str, top_k: int) -> dict:
 
 
 @observe(name="tool:search_documents", as_type="tool")
-async def search_documents(query: str, top_k: int = 10) -> str:
+async def search_documents(
+    query: str, top_k: int = 10, state: Optional[str] = None, list_only: bool = False,
+) -> str:
     """Search agricultural manuals, guides and general documents.
 
     Args:
         query: A short English search question naming the document or subject.
         top_k: Maximum passage count, from 1 to 50.
+        state: Optional Indian state the farmer named or lives in, e.g. "Karnataka". It only ranks that
+            state's documents higher; other documents are still returned. Leave empty when no state is known.
+        list_only: Set true together with `state` when the farmer asks which documents or guides exist for
+            that state. Returns the title of every document recorded for the state, one per document, and
+            nothing else. Do not use it for questions about the content of one document.
     """
-    data, error = await _fetch_documents(_search_payload(query, top_k), "documents.search", "knowledge-provider")
+    place = resolve_place(state, allow_short=False) if state else None
+    if list_only:
+        return await _list_state_items(query, place, DOCUMENT_LIST)
+    payload = _with_preferred_area(_search_payload(query, top_k), place)
+    data, error = await _fetch_documents(payload, "documents.search", "knowledge-provider")
     if error:
         return error
     hits = [
@@ -117,10 +128,8 @@ async def search_schemes(
     """
     place = resolve_place(state, allow_short=False) if state else None
     if list_only:
-        return await _list_state_schemes(query, place)
-    payload = {**_search_payload(query, top_k), "document_kind": "scheme"}
-    if place and place.state_code is not None:
-        payload["preferred_area"] = {"codeScheme": "lgd", "areaCode": str(place.state_code)}
+        return await _list_state_items(query, place, SCHEME_LIST)
+    payload = _with_preferred_area({**_search_payload(query, top_k), "document_kind": "scheme"}, place)
     scheme_code = (scheme_code or "").strip().lower()
     if scheme_code:
         payload["document_code"] = scheme_code
@@ -130,23 +139,51 @@ async def search_schemes(
     return _format_schemes(data, payload["query"], scheme_code)
 
 
-# Most scheme documents one state list can name, and how many passages KP may scan to find them.
+# Most documents one state list can name, and how many passages KP may scan to find them.
 STATE_LIST_LIMIT = 50
 STATE_LIST_CANDIDATES = 200
 
+# Area codes are sent as LGD, the scheme the documents are tagged with in KP.
+AREA_CODE_SCHEME = "lgd"
 
-def _state_list_payload(query: str, state_code: int) -> dict:
-    """KP body for the schemes recorded for one state: one passage per document, area is a hard filter."""
+
+class _ListKind:
+    """What a state list names: the KP document kind and the words around it."""
+
+    def __init__(self, document_kind: str, tool: str, category: str, heading: str, empty: str, fallback: str):
+        self.document_kind, self.tool, self.category = document_kind, tool, category
+        self.heading, self.empty, self.fallback = heading, empty, fallback
+
+
+SCHEME_LIST = _ListKind(
+    "scheme", "scheme.list_by_state", SCHEME_SEARCH_CATEGORY, "Schemes recorded for",
+    "No scheme documents are recorded for", "offer to explain a central scheme such as PM-KISAN, PMFBY or KCC",
+)
+DOCUMENT_LIST = _ListKind(
+    "document", "documents.list_by_state", "knowledge-provider", "Documents recorded for",
+    "No documents are recorded for", "offer to search the general documents without the state",
+)
+
+
+def _with_preferred_area(payload: dict, place) -> dict:
+    """Add the soft state boost when the state is known; otherwise the payload is unchanged."""
+    if place and place.state_code is not None:
+        payload["preferred_area"] = {"codeScheme": AREA_CODE_SCHEME, "areaCode": str(place.state_code)}
+    return payload
+
+
+def _state_list_payload(query: str, state_code: int, document_kind: str) -> dict:
+    """KP body for the items recorded for one state: one passage per document, area is a hard filter."""
     return {
         **_search_payload(query, STATE_LIST_LIMIT),
-        "document_kind": "scheme",
+        "document_kind": document_kind,
         "candidate_cap": STATE_LIST_CANDIDATES,
         "max_chunks_per_doc": 1,
-        "metadata_filters": {"area": {"codeScheme": "lgd", "areaCode": str(state_code)}},
+        "metadata_filters": {"area": {"codeScheme": AREA_CODE_SCHEME, "areaCode": str(state_code)}},
     }
 
 
-def _scheme_names(data: dict) -> List[str]:
+def _item_names(data: dict) -> List[str]:
     names: Dict[str, None] = {}
     for hit in data.get("hits") or []:
         if not isinstance(hit, dict):
@@ -157,23 +194,21 @@ def _scheme_names(data: dict) -> List[str]:
     return list(names)
 
 
-async def _list_state_schemes(query: str, place) -> str:
+async def _list_state_items(query: str, place, kind: _ListKind) -> str:
     if place is None or place.state_code is None:
-        return "I could not match that to a state, so no state scheme list was made. Ask the farmer which state."
-    data, error = await _fetch_documents(_state_list_payload(query, place.state_code), "scheme.list_by_state", SCHEME_SEARCH_CATEGORY)
+        return "I could not match that to a state, so no state list was made. Ask the farmer which state."
+    payload = _state_list_payload(query, place.state_code, kind.document_kind)
+    data, error = await _fetch_documents(payload, kind.tool, kind.category)
     if error:
         return error
-    names = _scheme_names(data)
-    lf_update_current_observation(metadata={"tool": "scheme.list_by_state", "state": place.state_name, "scheme_count": len(names)})
+    names = _item_names(data)
+    lf_update_current_observation(metadata={"tool": kind.tool, "state": place.state_name, "item_count": len(names)})
     if not names:
-        return (
-            f"No scheme documents are recorded for {place.state_name}. Say so, then offer to explain a "
-            "central scheme such as PM-KISAN, PMFBY or KCC."
-        )
+        return f"{kind.empty} {place.state_name}. Say so, then {kind.fallback}."
     lines = "\n".join(f"- {name}" for name in names)
     return (
-        f"Schemes recorded for {place.state_name} ({len(names)}):\n{lines}\n\n"
-        "List these scheme names to the farmer, one per line, and add none. Offer to explain any one of them."
+        f"{kind.heading} {place.state_name} ({len(names)}):\n{lines}\n\n"
+        "List these names to the farmer, one per line, and add none. Offer to explain any one of them."
     )
 
 
