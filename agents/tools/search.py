@@ -1,4 +1,5 @@
 """General documents and scheme guidelines through Knowledge Provider."""
+import re
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -187,12 +188,25 @@ def _state_list_payload(query: str, state_code: int, document_kind: str) -> dict
     }
 
 
-def _item_names(data: dict) -> List[str]:
+def _without_state(name: str, state_name: str) -> str:
+    """Drop a state tag the list heading already says: "Scheme 2026-27 (Karnataka)" -> "Scheme 2026-27".
+
+    Only a bracketed state, or a bare state at the very end, is removed. A state inside the real name
+    ("Mukhyamantri Raitha Chaitanya - Karnataka AgriTech Mission") is kept."""
+    state = re.escape(state_name)
+    cleaned = re.sub(rf"\s*\(\s*{state}\s*\)", "", name, flags=re.IGNORECASE)
+    cleaned = re.sub(rf"\s+{state}\s*$", "", cleaned, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", cleaned).strip() or name
+
+
+def _item_names(data: dict, state_name: str = "") -> List[str]:
     names: Dict[str, None] = {}
     for hit in data.get("hits") or []:
         if not isinstance(hit, dict):
             continue
         name = str(hit.get("scheme_name") or hit.get("name_en") or hit.get("name") or "").strip()
+        if name and state_name:
+            name = _without_state(name, state_name)
         if name:
             names.setdefault(name, None)
     return list(names)
@@ -205,7 +219,7 @@ async def _list_state_items(query: str, place, kind: _ListKind) -> str:
     data, error = await _fetch_documents(payload, kind.tool, kind.category)
     if error:
         return error
-    names = _item_names(data)
+    names = _item_names(data, place.state_name)
     lf_update_current_observation(metadata={"tool": kind.tool, "state": place.state_name, "item_count": len(names)})
     if not names:
         return f"{kind.empty} {place.state_name}. Say so, then {kind.fallback}."

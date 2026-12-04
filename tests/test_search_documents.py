@@ -162,3 +162,23 @@ def test_document_state_list_empty_and_unknown_state(call, search):
     result, _ = call("state documents", {"hits": []}, list_only=True, state="Karnataka")
     assert "No documents are recorded for Karnataka" in result
     assert "could not match" in asyncio.run(search.search_documents("x", state="Atlantis", list_only=True))
+
+
+def test_state_list_drops_the_state_tag_the_heading_already_says(call):
+    result, _ = call("state agriculture schemes", {"hits": [
+        {"scheme_name": "Krishi Bhagya Scheme 2026-27 (Karnataka)", "text": "a"},
+        {"scheme_name": "Seed Distribution 2026-27(Karnataka)", "text": "b"},
+        {"scheme_name": "Soil Health Mission 2026-27 ( Karnataka)", "text": "c"},
+        {"scheme_name": "Digital Crop Survey (2026-27) Karnataka", "text": "d"},
+        {"scheme_name": "Mukhyamantri Raitha Chaitanya - Karnataka AgriTech Mission 2026-27 (Karnataka)", "text": "e"},
+        {"scheme_name": "Micro Irrigation Programme 2026-27", "text": "f"},
+    ]}, tool="search_schemes", state="Karnataka", list_only=True)
+    lines = [line for line in result.splitlines() if line.startswith("- ")]
+    assert lines == [
+        "- Krishi Bhagya Scheme 2026-27",
+        "- Seed Distribution 2026-27",
+        "- Soil Health Mission 2026-27",
+        "- Digital Crop Survey (2026-27)",
+        "- Mukhyamantri Raitha Chaitanya - Karnataka AgriTech Mission 2026-27",
+        "- Micro Irrigation Programme 2026-27",
+    ]
